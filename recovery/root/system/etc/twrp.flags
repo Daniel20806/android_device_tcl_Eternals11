@@ -1,0 +1,24 @@
+# TWRP partition flags for TCL NXTPAPER 11 (MT8788 / Eternals11)
+# <mount_point>  <fstype>  <device>                  [device2]            <flags>
+
+# Core boot / recovery / verification images
+/boot            emmc      /dev/block/by-name/boot                        flags=display="Boot";backup=1;flashimg=1
+/recovery        emmc      /dev/block/by-name/recovery                    flags=display="Recovery";backup=1;flashimg=1
+/dtbo            emmc      /dev/block/by-name/dtbo                        flags=display="DTBO";backup=1;flashimg=1
+/vbmeta          emmc      /dev/block/by-name/vbmeta                      flags=display="VBMeta";backup=1;flashimg=1
+/vbmeta_system   emmc      /dev/block/by-name/vbmeta_system               flags=display="VBMeta System";backup=1;flashimg=1
+/vbmeta_vendor   emmc      /dev/block/by-name/vbmeta_vendor               flags=display="VBMeta Vendor";backup=1;flashimg=1
+/misc            emmc      /dev/block/by-name/para                        flags=display="Misc"
+/persistent      emmc      /dev/block/by-name/frp                         flags=display="FRP";backup=1
+
+# MediaTek calibration / persist partitions (backup)
+/persist         ext4      /dev/block/by-name/persist                     flags=display="Persist";backup=1
+/nvram           emmc      /dev/block/by-name/nvram                       flags=display="NVRAM";backup=1
+/nvdata          ext4      /dev/block/by-name/nvdata                      flags=display="NVData";backup=1
+/nvcfg           ext4      /dev/block/by-name/nvcfg                       flags=display="NVCFG";backup=1
+/protect_f       ext4      /dev/block/by-name/protect1                    flags=display="Protect_f";backup=1
+/protect_s       ext4      /dev/block/by-name/protect2                    flags=display="Protect_s";backup=1
+
+# Removable storage (auto supports vfat / exfat / ext4 / f2fs via v1.5 kernel)
+/external_sd     auto      /dev/block/mmcblk1p1      /dev/block/mmcblk1   flags=display="MicroSD";storage;wipeingui;removable;fsflags="utf8"
+/usb_otg         auto      /dev/block/sda1           /dev/block/sda       flags=display="USB-OTG";storage;wipeingui;removable;fsflags="utf8"

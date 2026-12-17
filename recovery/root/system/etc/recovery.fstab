@@ -1,0 +1,37 @@
+# Android fstab file for TCL NXTPAPER 11 (MT8788 / Eternals11) - TWRP 12.1
+# Aligned with stock recovery ramdisk fstab (non-A/B dynamic partitions)
+#
+# <src>                                         <mnt_point>             <type>  <mnt_flags and options>                                                                                     <fs_mgr_flags>
+
+# Dynamic (logical) partitions inside super
+system                                          /system                 erofs   ro                                                                                                          wait,logical,first_stage_mount
+system                                          /system                 ext4    ro                                                                                                          wait,logical,first_stage_mount
+vendor                                          /vendor                 erofs   ro                                                                                                          wait,logical,first_stage_mount
+vendor                                          /vendor                 ext4    ro                                                                                                          wait,logical,first_stage_mount
+product                                         /product                erofs   ro                                                                                                          wait,logical,first_stage_mount
+product                                         /product                ext4    ro                                                                                                          wait,logical,first_stage_mount
+odm                                             /odm                    erofs   ro                                                                                                          wait,logical,first_stage_mount
+odm                                             /odm                    ext4    ro                                                                                                          wait,logical,first_stage_mount
+oem                                             /oem                    ext4    ro                                                                                                          wait,logical,first_stage_mount
+preload                                         /preload                ext4    ro                                                                                                          wait,logical,first_stage_mount,nofail
+
+# Metadata, Userdata (F2FS), and Cache
+# Note: v1 minimal bring-up omits vendor FBE blobs; stock fileencryption=aes-256-xts:aes-256-cts:v2,keydirectory=/metadata/vold/metadata_encryption can be added in v2.
+/dev/block/by-name/md_udc                       /metadata               ext4    noatime,nosuid,nodev,discard                                                                                wait,check,formattable,first_stage_mount
+/dev/block/by-name/userdata                     /data                   f2fs    noatime,nosuid,nodev,discard,noflush_merge,reserve_root=134217,resgid=1065,fsync_mode=nobarrier,inlinecrypt  latemount,wait,check,formattable,quota,resize,reservedsize=128m,checkpoint=fs
+/dev/block/by-name/cache                        /cache                  ext4    noatime,nosuid,nodev,noauto_da_alloc,discard                                                                wait,check,formattable
+
+# Boot, Recovery, Misc, VBMeta, and Firmware Partitions
+/dev/block/by-name/para                         /misc                   emmc    defaults                                                                                                    defaults
+/dev/block/by-name/boot                         /boot                   emmc    defaults                                                                                                    first_stage_mount,nofail
+/dev/block/by-name/recovery                     /recovery               emmc    defaults                                                                                                    first_stage_mount,nofail
+/dev/block/by-name/dtbo                         /dtbo                   emmc    defaults                                                                                                    defaults
+/dev/block/by-name/vbmeta                       /vbmeta                 emmc    defaults                                                                                                    defaults
+/dev/block/by-name/vbmeta_system                /vbmeta_system          emmc    defaults                                                                                                    first_stage_mount,nofail
+/dev/block/by-name/vbmeta_vendor                /vbmeta_vendor          emmc    defaults                                                                                                    first_stage_mount,nofail
+/dev/block/by-name/frp                          /persistent             emmc    defaults                                                                                                    defaults
+
+# Removable storage (vold paths from stock; TWRP UI entries defined in twrp.flags)
+/devices/platform/externdevice*                 auto                    auto    defaults                                                                                                    voldmanaged=sdcard1:auto
+/devices/platform/usb0/11200000.xhci0*          auto                    auto    defaults                                                                                                    voldmanaged=usbotg:auto
+/devices/platform/usb3_xhci*                    auto                    auto    defaults                                                                                                    voldmanaged=usbotg:auto

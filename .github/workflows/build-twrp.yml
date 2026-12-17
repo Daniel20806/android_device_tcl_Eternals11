@@ -1,0 +1,237 @@
+name: Build TWRP 12.1 for TCL NXTPAPER 11 (Eternals11)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+env:
+  MANIFEST_URL: https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git
+  MANIFEST_BRANCH: twrp-12.1
+  DEVICE_VENDOR: tcl
+  DEVICE_CODENAME: Eternals11
+  LUNCH_TARGET: twrp_Eternals11-eng
+  MAX_RECOVERY_BYTES: 67108864
+  TWRP_WORK_DIR: /home/runner/twrp_src
+
+jobs:
+  build:
+    name: Build TWRP Recovery Image
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout Device Tree
+        uses: actions/checkout@v4
+
+      - name: Free Runner Disk Space
+        run: |
+          set -euo pipefail
+          echo "=== Disk usage before cleanup ==="
+          df -h
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/local/lib/android \
+            /usr/local/share/boost \
+            /usr/local/graalvm \
+            /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/powershell \
+            /usr/share/swift
+          sudo docker image prune -af || true
+          sudo apt-get clean
+          echo "=== Disk usage after cleanup ==="
+          df -h
+          AVAIL_GB=$(df -BG --output=avail / | tail -n 1 | tr -dc '0-9')
+          echo "Available disk space on /: ${AVAIL_GB} GB"
+          if [ "${AVAIL_GB}" -lt 40 ]; then
+            echo "ERROR: Available disk space (${AVAIL_GB} GB) is less than 40 GB." >&2
+            exit 1
+          fi
+
+      - name: Install Build Dependencies and Repo Tool
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc \
+            bison \
+            build-essential \
+            ccache \
+            cpio \
+            curl \
+            flex \
+            g++-multilib \
+            gcc-multilib \
+            git \
+            gnupg \
+            gperf \
+            imagemagick \
+            lib32ncurses5-dev \
+            lib32readline-dev \
+            lib32z1-dev \
+            libelf-dev \
+            liblz4-tool \
+            libncurses5 \
+            libncurses5-dev \
+            libsdl1.2-dev \
+            libssl-dev \
+            libxml2 \
+            libxml2-utils \
+            lzop \
+            pngcrush \
+            python-is-python3 \
+            rsync \
+            schedtool \
+            squashfs-tools \
+            xsltproc \
+            zip \
+            zlib1g-dev
+          sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+          sudo chmod a+rx /usr/local/bin/repo
+          git config --global user.name "github-actions"
+          git config --global user.email "github-actions@users.noreply.github.com"
+          git config --global color.ui false
+
+      - name: Sync TWRP 12.1 Minimal Manifest Source
+        run: |
+          set -euo pipefail
+          mkdir -p "${TWRP_WORK_DIR}"
+          cd "${TWRP_WORK_DIR}"
+          repo init --depth=1 -u "${MANIFEST_URL}" -b "${MANIFEST_BRANCH}"
+          repo sync -c --no-clone-bundle --no-tags --optimized-fetch --prune --force-sync -j"$(nproc --all)"
+
+      - name: Mount Device Tree into Source Tree
+        run: |
+          set -euo pipefail
+          TARGET_DT="${TWRP_WORK_DIR}/device/${DEVICE_VENDOR}/${DEVICE_CODENAME}"
+          rm -rf "${TARGET_DT}"
+          mkdir -p "${TARGET_DT}"
+          rsync -a --exclude='.git' --exclude='.github' "${GITHUB_WORKSPACE}/" "${TARGET_DT}/"
+          ls -la "${TARGET_DT}"
+
+      - name: Build TWRP Recovery Image
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "${TWRP_WORK_DIR}"
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export LC_ALL=C
+          set +u
+          source build/envsetup.sh
+          lunch "${LUNCH_TARGET}"
+          set -u
+          mka recoveryimage -j"$(nproc --all)"
+
+      - name: Verify Recovery Image Size, Header v2, and Generate Checksums
+        id: verify
+        run: |
+          set -euo pipefail
+          IMG_PATH="${TWRP_WORK_DIR}/out/target/product/${DEVICE_CODENAME}/recovery.img"
+          OUT_DIR="${GITHUB_WORKSPACE}/build_output"
+          mkdir -p "${OUT_DIR}"
+
+          if [ ! -f "${IMG_PATH}" ]; then
+            echo "ERROR: recovery.img not found at ${IMG_PATH}" >&2
+            exit 1
+          fi
+
+          IMG_SIZE=$(stat -c%s "${IMG_PATH}")
+          echo "recovery.img size: ${IMG_SIZE} bytes (limit: ${MAX_RECOVERY_BYTES} bytes)"
+          if [ "${IMG_SIZE}" -gt "${MAX_RECOVERY_BYTES}" ]; then
+            echo "ERROR: recovery.img (${IMG_SIZE} bytes) exceeds 64 MiB (${MAX_RECOVERY_BYTES} bytes) partition limit." >&2
+            exit 1
+          fi
+
+          python3 - "${IMG_PATH}" << 'PY'
+          import struct
+          import sys
+
+          path = sys.argv[1]
+          with open(path, "rb") as f:
+              h = f.read(1664)
+              magic, ksize, kaddr, rsize, raddr, ssize, saddr, taddr, psize, hver, osver = struct.unpack("<8sIIIIIIIIII", h[:48])
+              dtbo_size, dtbo_off, hdr_size, dtb_size, dtb_addr = struct.unpack("<IQIIQ", h[1632:1660])
+              print(f"magic={magic.decode('ascii', errors='replace')} header_version={hver} page_size={psize} header_size={hdr_size}")
+              print(f"kernel_size={ksize} kernel_addr=0x{kaddr:08x}")
+              print(f"ramdisk_size={rsize} ramdisk_addr=0x{raddr:08x}")
+              print(f"second_size={ssize} second_addr=0x{saddr:08x}")
+              print(f"tags_addr=0x{taddr:08x} dtb_size={dtb_size} dtb_addr=0x{dtb_addr:08x}")
+              print(f"recovery_dtbo_size={dtbo_size} recovery_dtbo_offset=0x{dtbo_off:x} os_version=0x{osver:08x}")
+
+              assert magic == b"ANDROID!", f"Bad magic: {magic!r}"
+              assert hver == 2, f"Expected header_version=2, got {hver}"
+              assert psize == 2048, f"Expected page_size=2048, got {psize}"
+              assert kaddr == 0x40080000, f"Expected kernel_addr=0x40080000, got 0x{kaddr:08x}"
+              assert raddr == 0x55000000, f"Expected ramdisk_addr=0x55000000, got 0x{raddr:08x}"
+              assert saddr == 0x00000000, f"Expected second_addr=0x00000000, got 0x{saddr:08x}"
+              assert taddr == 0x54000000, f"Expected tags_addr=0x54000000, got 0x{taddr:08x}"
+              assert dtb_addr == 0x54000000, f"Expected dtb_addr=0x54000000, got 0x{dtb_addr:08x}"
+              assert dtb_size > 0, "DTB missing from recovery.img"
+              assert dtbo_size > 0, "recovery_dtbo missing from recovery.img"
+
+              def align(v, p):
+                  return ((v + p - 1) // p) * p
+
+              ramdisk_off = psize + align(ksize, psize)
+              f.seek(ramdisk_off)
+              rmagic = f.read(2)
+              print(f"ramdisk_magic=0x{rmagic.hex()}")
+              assert rmagic == b"\x1f\x8b", f"Ramdisk MUST be GZIP (1f8b), got {rmagic.hex()}"
+              print("HEADER_AND_GZIP_CHECK_OK")
+          PY
+
+          cp "${IMG_PATH}" "${OUT_DIR}/recovery.img"
+          cd "${OUT_DIR}"
+          sha256sum recovery.img > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          echo "img_size=${IMG_SIZE}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload Recovery Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: twrp-12.1-Eternals11-${{ github.run_number }}
+          path: |
+            build_output/recovery.img
+            build_output/SHA256SUMS.txt
+          retention-days: 30
+
+      - name: Publish GitHub Release on Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+          IMG_SIZE: ${{ steps.verify.outputs.img_size }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="${GITHUB_WORKSPACE}/build_output/release_notes.txt"
+          {
+            echo "TWRP 12.1 Recovery Build for TCL NXTPAPER 11 (MT8788 / Eternals11)"
+            echo ""
+            echo "Tag: ${TAG_NAME}"
+            echo "Manifest: minimal-manifest-twrp (${MANIFEST_BRANCH})"
+            echo "Lunch target: ${LUNCH_TARGET}"
+            echo "Recovery image size: ${IMG_SIZE} bytes (limit: ${MAX_RECOVERY_BYTES} bytes)"
+            echo ""
+            echo "SHA-256:"
+            cat "${GITHUB_WORKSPACE}/build_output/SHA256SUMS.txt"
+          } > "${NOTES_FILE}"
+
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            gh release upload "${TAG_NAME}" \
+              "${GITHUB_WORKSPACE}/build_output/recovery.img" \
+              "${GITHUB_WORKSPACE}/build_output/SHA256SUMS.txt" \
+              --clobber
+            gh release edit "${TAG_NAME}" --notes-file "${NOTES_FILE}"
+          else
+            gh release create "${TAG_NAME}" \
+              "${GITHUB_WORKSPACE}/build_output/recovery.img" \
+              "${GITHUB_WORKSPACE}/build_output/SHA256SUMS.txt" \
+              --title "TWRP 12.1 Eternals11 ${TAG_NAME}" \
+              --notes-file "${NOTES_FILE}"
+          fi

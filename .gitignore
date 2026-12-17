@@ -1,0 +1,5 @@
+build_output/
+*.swp
+*.swo
+*~
+.DS_Store
