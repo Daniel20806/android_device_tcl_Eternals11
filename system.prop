@@ -7,10 +7,10 @@ ro.boot.dynamic_partitions=true
 # Shipping API level
 ro.product.first_api_level=31
 
-# USB / ADB bring-up defaults (MediaTek musb-hdrc ConfigFS)
+# USB / ADB bring-up defaults (MediaTek mtu3 usb0 ConfigFS)
 sys.usb.configfs=1
 sys.usb.ffs.aio_compat=1
-sys.usb.controller=musb-hdrc
+sys.usb.controller=usb0
 persist.sys.usb.config=adb
 ro.adb.secure=0
 ro.debuggable=1

@@ -43,7 +43,7 @@ BOARD_SECOND_OFFSET := 0x00000000
 BOARD_KERNEL_TAGS_OFFSET := 0x54000000
 BOARD_DTB_OFFSET := 0x54000000
 
-BOARD_KERNEL_CMDLINE := bootopt=64S3,32N2,64N2 buildvariant=user JRD_VERSION_MARK_RJYIY0Y0DM00
+BOARD_KERNEL_CMDLINE := bootopt=64S3,32N2,64N2 JRD_VERSION_MARK_RJYIY0Y0DM00
 
 BOARD_KERNEL_IMAGE_NAME := Image.gz
 TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/Image.gz
@@ -75,6 +75,15 @@ BOARD_FLASH_BLOCK_SIZE := 131072
 BOARD_BOOTIMAGE_PARTITION_SIZE := 67108864
 BOARD_RECOVERYIMAGE_PARTITION_SIZE := 67108864
 BOARD_USES_RECOVERY_AS_BOOT := false
+
+# AVB 2.0 (Recovery 64 MiB Hash Footer; required by MediaTek LK to avoid lk_crash #2)
+# References AOSP's non-sensitive test key path; CI pre-build verifies/generates an ephemeral
+# RSA-2048 signing key in the build workspace if absent. Never commit private keys to this repo.
+BOARD_AVB_ENABLE := true
+BOARD_AVB_RECOVERY_KEY_PATH := external/avb/test/data/testkey_rsa2048.pem
+BOARD_AVB_RECOVERY_ALGORITHM := SHA256_RSA2048
+BOARD_AVB_RECOVERY_ROLLBACK_INDEX := 0
+BOARD_AVB_RECOVERY_ROLLBACK_INDEX_LOCATION := 1
 
 # Dynamic Partitions (exact values from device_meta.txt lpdump)
 BOARD_SUPER_PARTITION_SIZE := 9671540736
@@ -108,9 +117,15 @@ TW_DEFAULT_BRIGHTNESS := 2048
 TW_HAS_MTP := false
 TW_EXCLUDE_MTP := true
 
+# Slimming & conflict-avoidance flags (keep GZIP ramdisk strictly < 16 MiB below 0x56000000 LK)
 TW_EXCLUDE_APEX := true
 TW_USE_TOOLBOX := true
 TW_EXCLUDE_TWRPAPP := true
+TW_EXCLUDE_NANO := true
+TW_EXCLUDE_BASH := true
+TW_EXTRA_LANGUAGES := false
+TW_DEFAULT_LANGUAGE := en
+TW_EXCLUDE_DEFAULT_USB_INIT := true
 TW_INCLUDE_RESETPROP := true
 TW_INCLUDE_LIBRESETPROP := true
 TWRP_INCLUDE_LOGCAT := true

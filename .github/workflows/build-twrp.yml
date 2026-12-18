@@ -15,7 +15,7 @@ env:
   DEVICE_VENDOR: tcl
   DEVICE_CODENAME: Eternals11
   LUNCH_TARGET: twrp_Eternals11-eng
-  MAX_RECOVERY_BYTES: 67108864
+  EXACT_RECOVERY_BYTES: 67108864
   TWRP_WORK_DIR: /home/runner/twrp_src
 
 jobs:
@@ -71,6 +71,7 @@ jobs:
             git \
             gnupg \
             gperf \
+            gzip \
             imagemagick \
             lib32ncurses5-dev \
             lib32readline-dev \
@@ -84,6 +85,7 @@ jobs:
             libxml2 \
             libxml2-utils \
             lzop \
+            openssl \
             pngcrush \
             python-is-python3 \
             rsync \
@@ -106,14 +108,23 @@ jobs:
           repo init --depth=1 -u "${MANIFEST_URL}" -b "${MANIFEST_BRANCH}"
           repo sync -c --no-clone-bundle --no-tags --optimized-fetch --prune --force-sync -j"$(nproc --all)"
 
-      - name: Mount Device Tree into Source Tree
+      - name: Mount Device Tree and Prepare Ephemeral AVB Signing Key
         run: |
           set -euo pipefail
           TARGET_DT="${TWRP_WORK_DIR}/device/${DEVICE_VENDOR}/${DEVICE_CODENAME}"
           rm -rf "${TARGET_DT}"
           mkdir -p "${TARGET_DT}"
-          rsync -a --exclude='.git' --exclude='.github' "${GITHUB_WORKSPACE}/" "${TARGET_DT}/"
+          rsync -a --exclude='.git' --exclude='.github' --exclude='scripts' "${GITHUB_WORKSPACE}/" "${TARGET_DT}/"
           ls -la "${TARGET_DT}"
+
+          AVB_KEY="${TWRP_WORK_DIR}/external/avb/test/data/testkey_rsa2048.pem"
+          if [ ! -f "${AVB_KEY}" ]; then
+            echo "AOSP testkey_rsa2048.pem not found in manifest; generating ephemeral RSA-2048 key in build workspace..."
+            mkdir -p "$(dirname "${AVB_KEY}")"
+            openssl genrsa -out "${AVB_KEY}" 2048
+          else
+            echo "Verified AVB RSA-2048 test key path exists in manifest workspace."
+          fi
 
       - name: Build TWRP Recovery Image
         shell: bash
@@ -128,7 +139,7 @@ jobs:
           set -u
           mka recoveryimage -j"$(nproc --all)"
 
-      - name: Verify Recovery Image Size, Header v2, and Generate Checksums
+      - name: Finalize 64 MiB Image (16 MiB GZIP Guardrail, AVB Signing, and Strict Verification)
         id: verify
         run: |
           set -euo pipefail
@@ -141,56 +152,22 @@ jobs:
             exit 1
           fi
 
-          IMG_SIZE=$(stat -c%s "${IMG_PATH}")
-          echo "recovery.img size: ${IMG_SIZE} bytes (limit: ${MAX_RECOVERY_BYTES} bytes)"
-          if [ "${IMG_SIZE}" -gt "${MAX_RECOVERY_BYTES}" ]; then
-            echo "ERROR: recovery.img (${IMG_SIZE} bytes) exceeds 64 MiB (${MAX_RECOVERY_BYTES} bytes) partition limit." >&2
+          python3 "${GITHUB_WORKSPACE}/scripts/finalize_recovery.py" \
+            --input "${IMG_PATH}" \
+            --output "${OUT_DIR}/recovery.img" \
+            --twrp-work-dir "${TWRP_WORK_DIR}" \
+            --require-avbtool
+
+          FINAL_SIZE=$(stat -c%s "${OUT_DIR}/recovery.img")
+          if [ "${FINAL_SIZE}" -ne "${EXACT_RECOVERY_BYTES}" ]; then
+            echo "ERROR: Final recovery.img size (${FINAL_SIZE} B) != exact 64 MiB (${EXACT_RECOVERY_BYTES} B)." >&2
             exit 1
           fi
 
-          python3 - "${IMG_PATH}" << 'PY'
-          import struct
-          import sys
-
-          path = sys.argv[1]
-          with open(path, "rb") as f:
-              h = f.read(1664)
-              magic, ksize, kaddr, rsize, raddr, ssize, saddr, taddr, psize, hver, osver = struct.unpack("<8sIIIIIIIIII", h[:48])
-              dtbo_size, dtbo_off, hdr_size, dtb_size, dtb_addr = struct.unpack("<IQIIQ", h[1632:1660])
-              print(f"magic={magic.decode('ascii', errors='replace')} header_version={hver} page_size={psize} header_size={hdr_size}")
-              print(f"kernel_size={ksize} kernel_addr=0x{kaddr:08x}")
-              print(f"ramdisk_size={rsize} ramdisk_addr=0x{raddr:08x}")
-              print(f"second_size={ssize} second_addr=0x{saddr:08x}")
-              print(f"tags_addr=0x{taddr:08x} dtb_size={dtb_size} dtb_addr=0x{dtb_addr:08x}")
-              print(f"recovery_dtbo_size={dtbo_size} recovery_dtbo_offset=0x{dtbo_off:x} os_version=0x{osver:08x}")
-
-              assert magic == b"ANDROID!", f"Bad magic: {magic!r}"
-              assert hver == 2, f"Expected header_version=2, got {hver}"
-              assert psize == 2048, f"Expected page_size=2048, got {psize}"
-              assert kaddr == 0x40080000, f"Expected kernel_addr=0x40080000, got 0x{kaddr:08x}"
-              assert raddr == 0x55000000, f"Expected ramdisk_addr=0x55000000, got 0x{raddr:08x}"
-              assert saddr == 0x00000000, f"Expected second_addr=0x00000000, got 0x{saddr:08x}"
-              assert taddr == 0x54000000, f"Expected tags_addr=0x54000000, got 0x{taddr:08x}"
-              assert dtb_addr == 0x54000000, f"Expected dtb_addr=0x54000000, got 0x{dtb_addr:08x}"
-              assert dtb_size > 0, "DTB missing from recovery.img"
-              assert dtbo_size > 0, "recovery_dtbo missing from recovery.img"
-
-              def align(v, p):
-                  return ((v + p - 1) // p) * p
-
-              ramdisk_off = psize + align(ksize, psize)
-              f.seek(ramdisk_off)
-              rmagic = f.read(2)
-              print(f"ramdisk_magic=0x{rmagic.hex()}")
-              assert rmagic == b"\x1f\x8b", f"Ramdisk MUST be GZIP (1f8b), got {rmagic.hex()}"
-              print("HEADER_AND_GZIP_CHECK_OK")
-          PY
-
-          cp "${IMG_PATH}" "${OUT_DIR}/recovery.img"
           cd "${OUT_DIR}"
           sha256sum recovery.img > SHA256SUMS.txt
           cat SHA256SUMS.txt
-          echo "img_size=${IMG_SIZE}" >> "${GITHUB_OUTPUT}"
+          echo "img_size=${FINAL_SIZE}" >> "${GITHUB_OUTPUT}"
 
       - name: Upload Recovery Artifact
         uses: actions/upload-artifact@v4
@@ -216,7 +193,14 @@ jobs:
             echo "Tag: ${TAG_NAME}"
             echo "Manifest: minimal-manifest-twrp (${MANIFEST_BRANCH})"
             echo "Lunch target: ${LUNCH_TARGET}"
-            echo "Recovery image size: ${IMG_SIZE} bytes (limit: ${MAX_RECOVERY_BYTES} bytes)"
+            echo "Recovery image size: ${IMG_SIZE} bytes (exact 64 MiB with AVB0 + AVBf footer)"
+            echo "Ramdisk format: GZIP (1f8b), strictly < 16 MiB below 0x56000000 LK"
+            echo "USB UDC: MediaTek mtu3 (usb0)"
+            echo ""
+            echo "Flashing note:"
+            echo "  fastboot flash recovery recovery.img"
+            echo "  fastboot reboot"
+            echo "  Then enter recovery via hardware key combo (Power + Volume Up); avoid direct fastboot reboot recovery."
             echo ""
             echo "SHA-256:"
             cat "${GITHUB_WORKSPACE}/build_output/SHA256SUMS.txt"
