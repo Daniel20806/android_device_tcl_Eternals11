@@ -93,7 +93,9 @@ jobs:
             squashfs-tools \
             xsltproc \
             zip \
-            zlib1g-dev
+            zlib1g-dev \
+            zopfli
+          command -v zopfli
           sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
           sudo chmod a+rx /usr/local/bin/repo
           git config --global user.name "github-actions"
@@ -108,13 +110,27 @@ jobs:
           repo init --depth=1 -u "${MANIFEST_URL}" -b "${MANIFEST_BRANCH}"
           repo sync -c --no-clone-bundle --no-tags --optimized-fetch --prune --force-sync -j"$(nproc --all)"
 
+      - name: Apply TWRP 12.1 FBE Decryption Patches
+        run: |
+          set -euo pipefail
+          VOLD_PATCH="${GITHUB_WORKSPACE}/patches/0001-system-vold-fscrypt-keyring.patch"
+          REC_PATCH="${GITHUB_WORKSPACE}/patches/0002-bootable-recovery-reset-is-fbe.patch"
+
+          git -C "${TWRP_WORK_DIR}/system/vold" apply --check "${VOLD_PATCH}"
+          git -C "${TWRP_WORK_DIR}/system/vold" apply "${VOLD_PATCH}"
+          git -C "${TWRP_WORK_DIR}/system/vold" diff --stat
+
+          git -C "${TWRP_WORK_DIR}/bootable/recovery" apply --check "${REC_PATCH}"
+          git -C "${TWRP_WORK_DIR}/bootable/recovery" apply "${REC_PATCH}"
+          git -C "${TWRP_WORK_DIR}/bootable/recovery" diff --stat
+
       - name: Mount Device Tree and Prepare Ephemeral AVB Signing Key
         run: |
           set -euo pipefail
           TARGET_DT="${TWRP_WORK_DIR}/device/${DEVICE_VENDOR}/${DEVICE_CODENAME}"
           rm -rf "${TARGET_DT}"
           mkdir -p "${TARGET_DT}"
-          rsync -a --exclude='.git' --exclude='.github' --exclude='scripts' "${GITHUB_WORKSPACE}/" "${TARGET_DT}/"
+          rsync -a --exclude='.git' --exclude='.github' --exclude='scripts' --exclude='patches' "${GITHUB_WORKSPACE}/" "${TARGET_DT}/"
           ls -la "${TARGET_DT}"
 
           AVB_KEY="${TWRP_WORK_DIR}/external/avb/test/data/testkey_rsa2048.pem"
@@ -193,8 +209,9 @@ jobs:
             echo "Tag: ${TAG_NAME}"
             echo "Manifest: minimal-manifest-twrp (${MANIFEST_BRANCH})"
             echo "Lunch target: ${LUNCH_TARGET}"
+            echo "Decryption: Dynamic RO /vendor + /odm Trustonic TEE / Keymaster 4.1 / Gatekeeper 1.0 (Metadata + FBE v2)"
             echo "Recovery image size: ${IMG_SIZE} bytes (exact 64 MiB with AVB0 + AVBf footer)"
-            echo "Ramdisk format: GZIP (1f8b), strictly < 16 MiB below 0x56000000 LK"
+            echo "Ramdisk format: GZIP (1f8b, zopfli), strictly < 16 MiB below 0x56000000 LK"
             echo "USB UDC: MediaTek mtu3 (usb0)"
             echo ""
             echo "Flashing note:"
