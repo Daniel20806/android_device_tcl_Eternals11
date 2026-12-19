@@ -14,3 +14,8 @@ sys.usb.controller=usb0
 persist.sys.usb.config=adb
 ro.adb.secure=0
 ro.debuggable=1
+
+# Trustonic TEE / Keymaster 4.1 / Gatekeeper 1.0 HAL routing (verified from /vendor/build.prop)
+ro.hardware.kmsetkey=trustonic
+ro.hardware.gatekeeper=trustonic
+ro.crypto.volume.filenames_mode=aes-256-cts

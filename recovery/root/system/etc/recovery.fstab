@@ -16,12 +16,10 @@ oem                                             /oem                    ext4    
 preload                                         /preload                ext4    ro                                                                                                          wait,logical,first_stage_mount,nofail
 
 # Metadata, Userdata (F2FS), and Cache
-# Note: /data uses Android Metadata Encryption (dm-default-key, keydirectory=/metadata/vold/metadata_encryption,
-# fileencryption=aes-256-xts:aes-256-cts:v2). v1 minimal bring-up intentionally omits vendor keymaster/gatekeeper/
-# vold decryption blobs to stay strictly below the 16 MiB GZIP ramdisk boundary (0x55000000..0x56000000 LK).
-# Therefore /data remaining encrypted ciphertext in v1 is expected behavior; decryption support is deferred to v2.
+# v2 decryption: /data uses Android Metadata Encryption (dm-default-key) + FBE v2,
+# backed by dynamically mounted /vendor Trustonic TEE + Keymaster 4.1 + Gatekeeper 1.0.
 /dev/block/by-name/md_udc                       /metadata               ext4    noatime,nosuid,nodev,discard                                                                                wait,check,formattable,first_stage_mount
-/dev/block/by-name/userdata                     /data                   f2fs    noatime,nosuid,nodev,discard,noflush_merge,reserve_root=134217,resgid=1065,fsync_mode=nobarrier,inlinecrypt  latemount,wait,check,formattable,quota,resize,reservedsize=128m,checkpoint=fs
+/dev/block/by-name/userdata                     /data                   f2fs    noatime,nosuid,nodev,discard,noflush_merge,reserve_root=134217,resgid=1065,fsync_mode=nobarrier,inlinecrypt  latemount,wait,check,formattable,quota,resize,reservedsize=128m,checkpoint=fs,fileencryption=aes-256-xts:aes-256-cts:v2,keydirectory=/metadata/vold/metadata_encryption
 /dev/block/by-name/cache                        /cache                  ext4    noatime,nosuid,nodev,noauto_da_alloc,discard                                                                wait,check,formattable
 
 # Boot, Recovery, Misc, VBMeta, and Firmware Partitions

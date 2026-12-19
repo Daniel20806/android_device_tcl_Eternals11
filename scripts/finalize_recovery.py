@@ -71,6 +71,38 @@ ZERO_REF_LIB_PREFIXES = (
     "libncurses.so",
 )
 
+# Shared libraries dynamically required by /vendor/bin/* (Trustonic TEE / Keymaster / Gatekeeper)
+# or dlopened at runtime; NEVER pruned even if no static ramdisk ELF lists them in DT_NEEDED.
+PROTECTED_DYNAMIC_LIBS = {
+    "libhidlmemory.so",
+    "android.hidl.memory@1.0.so",
+    "android.hidl.memory.token@1.0.so",
+    "libgatekeeper.so",
+    "libhidltransport.so",
+    "libhwbinder.so",
+    "libvndksupport.so",
+    "libhardware.so",
+    "android.hardware.health@2.0-impl-2.1.so",
+}
+
+# Non-essential recovery binaries safe to remove ONLY when ramdisk still >= 16 MiB.
+# Never includes adbd, recovery, init, linker64, keystore2, *servicemanager, vold_prepare_subdirs,
+# toybox, sh, logd, logcat, or ext4/f2fs/vfat filesystem utilities.
+ESCALATION_PRUNE_BINS = {
+    "system/bin/fastbootd",
+    "sbin/fastbootd",
+    "system/bin/avbctl",
+    "system/bin/keystore_cli_v2",
+    "system/bin/charger",
+    "system/bin/exfat-fuse",
+    "system/bin/android.hardware.health@2.0-service",
+    "system/bin/zip",
+    "system/bin/bc",
+    "system/bin/pigz",
+    "system/bin/lpdump",
+    "system/bin/lpdumpd",
+}
+
 # PKCS#1 v1.5 SHA-256 DigestInfo DER prefix for AVB SHA256_RSA2048
 SHA256_DIGESTINFO_PREFIX = bytes.fromhex("3031300d060960864801650304020105000420")
 
@@ -410,116 +442,195 @@ def resolve_symlink_exists(link_path: str, target: str, present_names: set) -> b
     return resolved in present_names
 
 
-def compress_gzip_9(raw_bytes: bytes) -> bytes:
+def compress_gzip_9(raw_bytes: bytes, prefer_max: bool = False) -> tuple[bytes, str]:
+    if prefer_max:
+        zopfli_bin = shutil.which("zopfli")
+        if zopfli_bin:
+            with tempfile.NamedTemporaryFile(prefix="ramdisk_", suffix=".cpio", delete=False) as tf:
+                tf.write(raw_bytes)
+                tmp_in = Path(tf.name)
+            try:
+                proc = subprocess.run(
+                    [zopfli_bin, "--gzip", "-c", "--i5", str(tmp_in)],
+                    capture_output=True,
+                )
+            finally:
+                tmp_in.unlink(missing_ok=True)
+            if proc.returncode == 0 and proc.stdout[:2] == GZIP_MAGIC:
+                return proc.stdout, "zopfli --gzip --i5"
+        pigz_bin = shutil.which("pigz")
+        if pigz_bin:
+            proc = subprocess.run([pigz_bin, "-11", "-n", "-c"], input=raw_bytes, capture_output=True, check=True)
+            if proc.stdout[:2] == GZIP_MAGIC:
+                return proc.stdout, "pigz -11"
     gzip_bin = shutil.which("gzip")
     if gzip_bin:
         proc = subprocess.run([gzip_bin, "-9", "-n", "-c"], input=raw_bytes, capture_output=True, check=True)
-        return proc.stdout
-    return gzip.compress(raw_bytes, compresslevel=9, mtime=0)
+        return proc.stdout, "gzip -9"
+    return gzip.compress(raw_bytes, compresslevel=9, mtime=0), "python gzip level 9"
 
 
-def slim_ramdisk_cpio(ramdisk_gz: bytes) -> tuple:
+def verify_gzip_integrity(gz_bytes: bytes) -> None:
+    if gz_bytes[:2] != GZIP_MAGIC:
+        raise AssertionError(f"GZIP magic check failed: got {gz_bytes[:2].hex()}")
+    gzip_bin = shutil.which("gzip")
+    if gzip_bin:
+        proc = subprocess.run([gzip_bin, "-t"], input=gz_bytes, capture_output=True)
+        if proc.returncode != 0:
+            raise AssertionError(f"gzip -t integrity check failed: {proc.stderr.decode(errors='replace')}")
+    else:
+        gzip.decompress(gz_bytes)
+
+
+def _iterative_prune_zero_ref_libs(
+    entries: list,
+    prune_all_zero_ref: bool = False,
+) -> tuple[list, list[str], set[str]]:
+    """
+    Remove zero-referenced shared libraries from `entries`.
+    When `prune_all_zero_ref` is False, only removes libraries matching ZERO_REF_LIB_PREFIXES.
+    When True (escalation mode for >= 16 MiB ramdisks), iteratively removes ALL unreferenced
+    shared libraries except PROTECTED_DYNAMIC_LIBS.
+    """
+    current = list(entries)
+    removed_libs = []
+    removed_basenames = set()
+
+    while True:
+        elf_deps = {}
+        elf_sonames = {}
+        for e in current:
+            if stat.S_ISREG(e["mode"]) and e["data"].startswith(b"\x7fELF"):
+                needed, soname = parse_elf_dynamic(e["data"])
+                elf_deps[e["name"]] = needed
+                if soname:
+                    elf_sonames[e["name"]] = soname
+
+        candidates = set()
+        for e in current:
+            if not (stat.S_ISREG(e["mode"]) and e["data"].startswith(b"\x7fELF")):
+                continue
+            base = os.path.basename(e["name"])
+            if ".so" not in base or base in PROTECTED_DYNAMIC_LIBS:
+                continue
+            if prune_all_zero_ref or any(base.startswith(p) for p in ZERO_REF_LIB_PREFIXES):
+                candidates.add(e["name"])
+
+        needed_by_others = set()
+        for ename, deps in elf_deps.items():
+            if ename not in candidates:
+                needed_by_others.update(deps)
+            elif prune_all_zero_ref:
+                # In iterative mode, compute needed across ALL currently kept ELFs (each lib checked individually)
+                pass
+
+        if prune_all_zero_ref:
+            needed_all = set()
+            for deps in elf_deps.values():
+                needed_all.update(deps)
+            to_remove = []
+            for ename in sorted(candidates):
+                base = os.path.basename(ename)
+                soname = elf_sonames.get(ename)
+                if base not in needed_all and (soname is None or soname not in needed_all):
+                    to_remove.append(ename)
+        else:
+            to_remove = []
+            for ename in sorted(candidates):
+                base = os.path.basename(ename)
+                soname = elf_sonames.get(ename)
+                if base not in needed_by_others and (soname is None or soname not in needed_by_others):
+                    to_remove.append(ename)
+
+        if not to_remove:
+            break
+
+        rm_set = set(to_remove)
+        for ename in to_remove:
+            removed_libs.append(ename)
+            removed_basenames.add(os.path.basename(ename))
+            if ename in elf_sonames:
+                removed_basenames.add(elf_sonames[ename])
+        current = [e for e in current if e["name"] not in rm_set]
+        if not prune_all_zero_ref:
+            break
+
+    return current, removed_libs, removed_basenames
+
+
+def slim_ramdisk_cpio(
+    ramdisk_gz: bytes,
+    prune_fastbootd: bool = False,
+    prefer_max_gzip: bool = False,
+    escalate: bool = False,
+) -> tuple:
     """
     Prune bloat from GZIP ramdisk when >= 15 MiB, verify ELF DT_NEEDED integrity,
-    and recompress with gzip -9. Returns (new_ramdisk_gz, stats_dict).
+    and recompress with gzip -9 (or zopfli / pigz -11 if needed & available).
+    Returns (new_ramdisk_gz, stats_dict).
     """
     raw_cpio = gzip.decompress(ramdisk_gz)
     entries = parse_cpio_newc(raw_cpio)
     orig_count = len(entries)
-    removed_paths = []
     removed_terminfo = 0
     removed_legacy = []
+    removed_optional = []
 
     # Pass 1: Prune non-essential terminfo entries and optional legacy nano/bash/extra languages
     kept = []
     for e in entries:
         name = e["name"].lstrip("./")
-        parts = name.split("/")
-        # terminfo pruning: keep system/etc/terminfo, kept terminal files, and their parent letter dirs
         if name.startswith("system/etc/terminfo/"):
             rel = name[len("system/etc/terminfo/") :]
             if "/" in rel:
                 term_name = rel.rsplit("/", 1)[1]
                 if term_name not in KEEP_TERMINFO:
                     removed_terminfo += 1
-                    removed_paths.append(name)
                     continue
             else:
-                # Single-letter subdir: keep only if a KEEP_TERMINFO entry starts with it
                 if not any(t[0] == rel for t in KEEP_TERMINFO):
                     removed_terminfo += 1
-                    removed_paths.append(name)
                     continue
 
-        # Remove legacy bash / nano / extra language files if present from pre-BoardConfig builds
         if (
             name in ("system/bin/bash", "sbin/bash", "system/bin/nano", "system/etc/init/nano.rc", "system/etc/nano")
             or name.startswith("system/etc/nano/")
             or (name.startswith("twres/languages/") and name.endswith(".xml") and not name.endswith("/en.xml"))
         ):
             removed_legacy.append(name)
-            removed_paths.append(name)
+            continue
+
+        if (prune_fastbootd and name in ("system/bin/fastbootd", "sbin/fastbootd")) or (
+            escalate and name in ESCALATION_PRUNE_BINS
+        ):
+            removed_optional.append(name)
             continue
 
         kept.append(e)
 
-    # Pass 2: Scan all ELF DT_NEEDED across remaining entries
-    elf_deps = {}
-    elf_sonames = {}
-    for e in kept:
-        if stat.S_ISREG(e["mode"]) and e["data"].startswith(b"\x7fELF"):
-            needed, soname = parse_elf_dynamic(e["data"])
-            elf_deps[e["name"]] = needed
-            if soname:
-                elf_sonames[e["name"]] = soname
+    # Pass 2: Prune zero-referenced shared libraries (strictly respecting PROTECTED_DYNAMIC_LIBS)
+    kept_after_libs, removed_libs, removed_lib_basenames = _iterative_prune_zero_ref_libs(
+        kept, prune_all_zero_ref=escalate
+    )
 
-    all_needed_by_non_candidates = set()
-    candidate_names = set()
-    for e in kept:
-        base = os.path.basename(e["name"])
-        if any(base.startswith(p) for p in ZERO_REF_LIB_PREFIXES):
-            candidate_names.add(e["name"])
-
-    for ename, deps in elf_deps.items():
-        if ename not in candidate_names:
-            all_needed_by_non_candidates.update(deps)
-
-    # Remove only candidate libraries with ZERO references from any remaining non-candidate ELF
-    removed_libs = []
-    removed_lib_basenames = set()
-    kept_after_libs = []
-    for e in kept:
-        if e["name"] in candidate_names:
-            base = os.path.basename(e["name"])
-            soname = elf_sonames.get(e["name"])
-            is_referenced = (base in all_needed_by_non_candidates) or (
-                soname is not None and soname in all_needed_by_non_candidates
-            )
-            if not is_referenced:
-                removed_libs.append(e["name"])
-                removed_lib_basenames.add(base)
-                if soname:
-                    removed_lib_basenames.add(soname)
-                removed_paths.append(e["name"])
-                continue
-        kept_after_libs.append(e)
-
-    # Pass 3: Remove any dangling symlinks pointing to removed files (e.g. sbin/bash or lib symlinks)
+    # Pass 3: Remove any dangling symlinks pointing to removed files
     present_names = {e["name"].lstrip("./") for e in kept_after_libs}
+    removed_opt_set = set(removed_optional)
     final_entries = []
     removed_dangling = []
     for e in kept_after_libs:
         if stat.S_ISLNK(e["mode"]):
             target = e["data"].decode("utf-8", errors="replace")
-            if e["name"].lstrip("./") == "sbin/bash" and not resolve_symlink_exists(e["name"], target, present_names):
-                removed_dangling.append(e["name"])
-                removed_paths.append(e["name"])
-                continue
-            target_base = os.path.basename(target)
-            if target_base in removed_lib_basenames and not resolve_symlink_exists(e["name"], target, present_names):
-                removed_dangling.append(e["name"])
-                removed_paths.append(e["name"])
-                continue
+            ename = e["name"].lstrip("./")
+            if not resolve_symlink_exists(ename, target, present_names):
+                target_base = os.path.basename(target)
+                if (
+                    ename == "sbin/bash"
+                    or target_base in removed_lib_basenames
+                    or target.lstrip("/") in removed_opt_set
+                ):
+                    removed_dangling.append(e["name"])
+                    continue
         final_entries.append(e)
 
     # Pass 4: Full ELF DT_NEEDED integrity check on ALL remaining ELFs
@@ -554,18 +665,32 @@ def slim_ramdisk_cpio(ramdisk_gz: bytes) -> tuple:
         file_entries_by_name["ramdisk-files.sha256sum"]["data"] = ("\n".join(lines) + "\n").encode("utf-8")
 
     new_cpio = build_cpio_newc(final_entries)
-    new_ramdisk_gz = compress_gzip_9(new_cpio)
+    new_ramdisk_gz, comp_method = compress_gzip_9(new_cpio, prefer_max=prefer_max_gzip)
+    if len(new_ramdisk_gz) >= RAMDISK_HARD_LIMIT and not prefer_max_gzip:
+        alt_gz, alt_method = compress_gzip_9(new_cpio, prefer_max=True)
+        if len(alt_gz) < len(new_ramdisk_gz):
+            new_ramdisk_gz, comp_method = alt_gz, alt_method
+    verify_gzip_integrity(new_ramdisk_gz)
+
+    top_files = sorted(
+        ((len(e["data"]), e["name"]) for e in final_entries if stat.S_ISREG(e["mode"])),
+        reverse=True,
+    )[:15]
 
     stats = {
         "orig_entries": orig_count,
         "final_entries": len(final_entries),
         "removed_terminfo": removed_terminfo,
         "removed_legacy": removed_legacy,
+        "removed_optional": removed_optional,
         "removed_libs": removed_libs,
         "removed_dangling": removed_dangling,
         "checked_elfs": checked_elfs,
         "orig_gz_size": len(ramdisk_gz),
         "new_gz_size": len(new_ramdisk_gz),
+        "comp_method": comp_method,
+        "top_files": top_files,
+        "escalated": escalate,
     }
     return new_ramdisk_gz, stats
 
@@ -963,11 +1088,22 @@ def strict_verify_image(
     builtin_verify_avb_image(data)
 
     if avbtool_cmd:
-        proc = subprocess.run(
-            [*avbtool_cmd, "verify_image", "--image", str(img_path)],
-            capture_output=True,
-            text=True,
-        )
+        if img_path.name == "recovery.img":
+            proc = subprocess.run(
+                [*avbtool_cmd, "verify_image", "--image", str(img_path)],
+                capture_output=True,
+                text=True,
+            )
+        else:
+            # avbtool verify_image looks up <partition_name>.img in the same directory
+            with tempfile.TemporaryDirectory(prefix="avb_verify_") as vdir:
+                vlink = Path(vdir) / "recovery.img"
+                os.symlink(str(img_path.resolve()), str(vlink))
+                proc = subprocess.run(
+                    [*avbtool_cmd, "verify_image", "--image", str(vlink)],
+                    capture_output=True,
+                    text=True,
+                )
         if proc.returncode != 0:
             raise AssertionError(f"avbtool verify_image FAILED:\n{proc.stdout}\n{proc.stderr}")
         avb_verifier = "avbtool verify_image"
@@ -1022,23 +1158,45 @@ def finalize_recovery(args: argparse.Namespace) -> None:
     repacked = False
     raw_boot_bytes = data[: info["raw_end"]]
 
-    if info["ramdisk_size"] >= RAMDISK_WARN_LIMIT:
+    if info["ramdisk_size"] >= RAMDISK_WARN_LIMIT or args.prune_fastbootd or args.max_gzip:
         print(
             f"Ramdisk size {info['ramdisk_size']} B >= {RAMDISK_WARN_LIMIT} B (15 MiB threshold); "
-            "running automatic slimming and gzip -9 repack..."
+            "running automatic slimming and GZIP repack..."
         )
-        new_ramdisk_gz, stats = slim_ramdisk_cpio(info["ramdisk"])
+        new_ramdisk_gz, stats = slim_ramdisk_cpio(
+            info["ramdisk"],
+            prune_fastbootd=args.prune_fastbootd,
+            prefer_max_gzip=args.max_gzip,
+            escalate=False,
+        )
+        if len(new_ramdisk_gz) >= RAMDISK_HARD_LIMIT:
+            print(
+                f"Standard slimming yielded {len(new_ramdisk_gz)} B >= {RAMDISK_HARD_LIMIT} B (16 MiB); "
+                "escalating to transitive zero-ref library pruning & non-essential recovery binary pruning..."
+            )
+            new_ramdisk_gz, stats = slim_ramdisk_cpio(
+                info["ramdisk"],
+                prune_fastbootd=True,
+                prefer_max_gzip=args.max_gzip,
+                escalate=True,
+            )
         print(f"  entries            : {stats['orig_entries']} -> {stats['final_entries']}")
         print(f"  terminfo pruned    : {stats['removed_terminfo']}")
         print(f"  zero-ref libs rm   : {stats['removed_libs']}")
         print(f"  dangling links rm  : {stats['removed_dangling']}")
         if stats["removed_legacy"]:
             print(f"  legacy items rm    : {len(stats['removed_legacy'])}")
+        if stats["removed_optional"]:
+            print(f"  optional items rm  : {stats['removed_optional']}")
         print(f"  ELF DT_NEEDED ok   : {stats['checked_elfs']} ELFs verified")
         print(
-            f"  ramdisk gzip -9    : {stats['orig_gz_size']} B -> {stats['new_gz_size']} B "
+            f"  ramdisk ({stats['comp_method']}): {stats['orig_gz_size']} B -> {stats['new_gz_size']} B "
             f"(saved {stats['orig_gz_size'] - stats['new_gz_size']} B)"
         )
+        if stats["new_gz_size"] >= RAMDISK_HARD_LIMIT:
+            print("  Top 15 largest files remaining in ramdisk:")
+            for sz, fname in stats["top_files"]:
+                print(f"    {sz:10d} B  {fname}")
         raw_boot_bytes = pack_boot_image_v2(info, new_ramdisk_gz)
         repacked = True
     else:
@@ -1098,6 +1256,8 @@ def main() -> int:
     parser.add_argument("--key", help="Optional RSA-2048 PEM key (default: ephemeral key generated via openssl)")
     parser.add_argument("--require-avbtool", action="store_true", help="Fail if official avbtool is not found")
     parser.add_argument("--verify-only", action="store_true", help="Run strict verification only without modifying image")
+    parser.add_argument("--prune-fastbootd", action="store_true", help="Remove fastbootd binary when needed to stay below 16 MiB")
+    parser.add_argument("--max-gzip", action="store_true", help="Use zopfli --gzip or pigz -11 if available for maximum 1f8b GZIP compression")
     parser.add_argument(
         "--allow-legacy-content",
         action="store_true",

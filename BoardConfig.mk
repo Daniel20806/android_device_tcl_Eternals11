@@ -61,10 +61,13 @@ BOARD_MKBOOTIMG_ARGS += --tags_offset $(BOARD_KERNEL_TAGS_OFFSET)
 BOARD_MKBOOTIMG_ARGS += --dtb_offset $(BOARD_DTB_OFFSET)
 BOARD_MKBOOTIMG_ARGS += --header_version $(BOARD_BOOT_HEADER_VERSION)
 
-# OS Version / Patch Level (matches stock os_version=0x18000171 -> 12.0.0 / 2023-01)
-PLATFORM_SECURITY_PATCH := 2023-01-05
-VENDOR_SECURITY_PATCH := 2023-01-05
-BOOT_SECURITY_PATCH := 2023-01-05
+# OS Version / Security Patch alignment for Keymaster 4.1 (verified from /system & /vendor build.prop)
+# Current system GSI: Android 16 (2026-05-01); stock vendor: Android 12 (2024-07-05)
+PLATFORM_VERSION := 16.0.0
+PLATFORM_VERSION_LAST_STABLE := $(PLATFORM_VERSION)
+PLATFORM_SECURITY_PATCH := 2026-05-01
+VENDOR_SECURITY_PATCH := 2024-07-05
+BOOT_SECURITY_PATCH := $(PLATFORM_SECURITY_PATCH)
 
 # Ramdisk Compression Iron Rule:
 # Kernel v1.5 enables ONLY CONFIG_RD_GZIP=y (LZMA and LZ4 are disabled).
@@ -94,12 +97,31 @@ BOARD_MAIN_PARTITION_LIST := system vendor product odm
 # Filesystems
 BOARD_HAS_LARGE_FILESYSTEM := true
 BOARD_BUILD_SYSTEM_ROOT_IMAGE := false
+BOARD_USES_METADATA_PARTITION := true
 BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := ext4
 BOARD_VENDORIMAGE_FILE_SYSTEM_TYPE := ext4
 BOARD_USERDATAIMAGE_FILE_SYSTEM_TYPE := f2fs
 TARGET_USERIMAGES_USE_EXT4 := true
 TARGET_USERIMAGES_USE_F2FS := true
 TARGET_COPY_OUT_VENDOR := vendor
+
+# Crypto / FBE Metadata Decryption (v2: zero vendor blobs; dynamically mounts /vendor)
+TW_INCLUDE_CRYPTO := true
+TW_INCLUDE_CRYPTO_FBE := true
+TW_INCLUDE_FBE_METADATA_DECRYPT := true
+TW_USE_FSCRYPT_POLICY := 2
+
+# AOSP system libs required by dynamically-invoked /vendor/bin/hw/vendor.trustonic.tee@1.1-service
+# (libgatekeeper.so is already included automatically by TW_INCLUDE_CRYPTO_FBE := true)
+TARGET_RECOVERY_DEVICE_MODULES += \
+    libhidlmemory \
+    android.hidl.memory@1.0 \
+    android.hidl.memory.token@1.0
+
+TW_RECOVERY_ADDITIONAL_RELINK_LIBRARY_FILES += \
+    $(TARGET_OUT_SHARED_LIBRARIES)/libhidlmemory.so \
+    $(TARGET_OUT_SHARED_LIBRARIES)/android.hidl.memory@1.0.so \
+    $(TARGET_OUT_SHARED_LIBRARIES)/android.hidl.memory.token@1.0.so
 
 # Recovery / Properties
 TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/recovery/root/system/etc/recovery.fstab
@@ -123,6 +145,12 @@ TW_USE_TOOLBOX := true
 TW_EXCLUDE_TWRPAPP := true
 TW_EXCLUDE_NANO := true
 TW_EXCLUDE_BASH := true
+TW_EXCLUDE_LIBXML2 := true
+TW_EXCLUDE_TZDATA := true
+TW_EXCLUDE_ZIP := true
+TW_EXCLUDE_LPDUMP := true
+TW_EXCLUDE_LPTOOLS := true
+TW_NO_EXFAT_FUSE := true
 TW_EXTRA_LANGUAGES := false
 TW_DEFAULT_LANGUAGE := en
 TW_EXCLUDE_DEFAULT_USB_INIT := true

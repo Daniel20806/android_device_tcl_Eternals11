@@ -1,3 +1,5 @@
+import /init.recovery.decrypt.rc
+
 # MediaTek MT6771 / MT8788 recovery USB (mtu3 usb0) and block initialization
 on init
     setprop sys.usb.configfs 1
