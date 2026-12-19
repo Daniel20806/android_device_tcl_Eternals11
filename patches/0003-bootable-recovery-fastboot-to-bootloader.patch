@@ -1,0 +1,14 @@
+diff --git a/twrp-functions.cpp b/twrp-functions.cpp
+index 1a404c6..a78c9d2 100644
+--- a/twrp-functions.cpp
++++ b/twrp-functions.cpp
+@@ -653,7 +653,8 @@ int TWFunc::tw_reboot(RebootCommand command)
+ 			check_and_run_script("/system/bin/rebootedl.sh", "reboot edl");
+ 			return property_set(ANDROID_RB_PROPERTY, "reboot,edl");
+ 		case rb_fastboot:
+-			return property_set(ANDROID_RB_PROPERTY, "reboot,fastboot");
++			// Eternals11: redirect Fastboot button to hardware LK bootloader (avoids para boot-fastboot loop)
++			return tw_reboot(rb_bootloader);
+ 		default:
+ 			return -1;
+ 	}

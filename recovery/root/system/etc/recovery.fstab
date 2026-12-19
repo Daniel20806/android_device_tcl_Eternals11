@@ -33,6 +33,6 @@ preload                                         /preload                ext4    
 /dev/block/by-name/frp                          /persistent             emmc    defaults                                                                                                    defaults
 
 # Removable storage (vold paths from stock; TWRP UI entries defined in twrp.flags)
-/devices/platform/externdevice*                 auto                    auto    defaults                                                                                                    voldmanaged=sdcard1:auto
-/devices/platform/usb0/11200000.xhci0*          auto                    auto    defaults                                                                                                    voldmanaged=usbotg:auto
-/devices/platform/usb3_xhci*                    auto                    auto    defaults                                                                                                    voldmanaged=usbotg:auto
+# /devices/platform/externdevice*                 auto                    auto    defaults                                                                                                    voldmanaged=sdcard1:auto # handled by twrp.flags (avoids duplicate /auto0-1 mount)
+# /devices/platform/usb0/11200000.xhci0*          auto                    auto    defaults                                                                                                    voldmanaged=usbotg:auto # handled by twrp.flags (avoids duplicate /auto0-1 mount)
+# /devices/platform/usb3_xhci*                    auto                    auto    defaults                                                                                                    voldmanaged=usbotg:auto # handled by twrp.flags (avoids duplicate /auto0-1 mount)

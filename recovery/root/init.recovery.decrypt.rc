@@ -1,8 +1,10 @@
-# Dynamic /vendor Trustonic TEE + Keymaster 4.1 + Gatekeeper 1.0 decryption chain
-# Zero vendor blobs in ramdisk: pins /vendor read-only during staged startup,
+# Dynamic /vendor & /odm Trustonic TEE + Keymaster 4.1 + Gatekeeper 1.0 decryption chain
+# Zero vendor blobs in ramdisk: pins /vendor and /odm read-only until decryption completes,
 # and tears down / unmounts cleanly once twrp.decrypt.done=true.
 
 on init
+    export TZ CST-8
+    setprop persist.sys.timezone Asia/Taipei
     export MC_AUTH_TOKEN_PATH /mnt/vendor/persist/backup
     mkdir /mnt/vendor 0755 root root
     mkdir /mnt/vendor/persist 0771 system system
@@ -16,8 +18,15 @@ on post-fs
 on property:ro.crypto.state=encrypted && property:vendor.twrp.decrypt.prep=
     start prep_vendor_decrypt
 
+on property:vendor.twrp.decrypt.stage=0
+    stop keystore2
+    stop vendor.gatekeeper-1-0
+    stop vendor.keymaster-4-1-trustonic
+
 on property:vendor.twrp.decrypt.stage=1
     stop keystore2
+    stop vendor.gatekeeper-1-0
+    stop vendor.keymaster-4-1-trustonic
     restart hwservicemanager
     restart vndservicemanager
 

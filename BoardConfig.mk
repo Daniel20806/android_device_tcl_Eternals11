@@ -137,7 +137,7 @@ TW_DEFAULT_BRIGHTNESS := 2048
 # MTP: device_meta.txt reports no CONFIG_USB_*MTP kernel Kconfig (only CONFIG_MTPROF=y).
 # Disable MTP for clean v1 minimal bring-up (focus on display, touch, ADB/Sideload, dynamic partitions, SD/OTG).
 TW_HAS_MTP := false
-TW_EXCLUDE_MTP := true
+# TW_EXCLUDE_MTP := true
 
 # Slimming & conflict-avoidance flags (keep GZIP ramdisk strictly < 16 MiB below 0x56000000 LK)
 TW_EXCLUDE_APEX := true
@@ -152,9 +152,10 @@ TW_EXCLUDE_LPDUMP := true
 TW_EXCLUDE_LPTOOLS := true
 TW_NO_EXFAT_FUSE := true
 TW_EXTRA_LANGUAGES := false
-TW_DEFAULT_LANGUAGE := en
+TW_DEFAULT_LANGUAGE := zh_TW
 TW_EXCLUDE_DEFAULT_USB_INIT := true
 TW_INCLUDE_RESETPROP := true
 TW_INCLUDE_LIBRESETPROP := true
 TWRP_INCLUDE_LOGCAT := true
 TARGET_USES_LOGD := true
+TW_NO_HAPTICS := true

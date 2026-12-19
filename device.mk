@@ -22,3 +22,8 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/recovery/root/init.recovery.decrypt.rc:$(TARGET_COPY_OUT_RECOVERY)/root/init.recovery.decrypt.rc \
     $(LOCAL_PATH)/recovery/root/system/bin/prep_vendor_decrypt.sh:$(TARGET_COPY_OUT_RECOVERY)/root/system/bin/prep_vendor_decrypt.sh \
     $(LOCAL_PATH)/recovery/root/system/etc/vintf/manifest.xml:$(TARGET_COPY_OUT_RECOVERY)/root/system/etc/vintf/manifest.xml
+
+# Traditional Chinese (zh_TW only) TrueType subset font & language
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/recovery/root/twres/languages/zh_TW.xml:$(TARGET_COPY_OUT_RECOVERY)/root/twres/languages/zh_TW.xml \
+    $(LOCAL_PATH)/recovery/root/twres/fonts/zh_TW_subset.ttf:$(TARGET_COPY_OUT_RECOVERY)/root/twres/fonts/zh_TW_subset.ttf

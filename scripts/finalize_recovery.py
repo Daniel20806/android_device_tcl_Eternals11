@@ -451,13 +451,13 @@ def compress_gzip_9(raw_bytes: bytes, prefer_max: bool = False) -> tuple[bytes, 
                 tmp_in = Path(tf.name)
             try:
                 proc = subprocess.run(
-                    [zopfli_bin, "--gzip", "-c", "--i5", str(tmp_in)],
+                    [zopfli_bin, "--gzip", "-c", "--i10", str(tmp_in)],
                     capture_output=True,
                 )
             finally:
                 tmp_in.unlink(missing_ok=True)
             if proc.returncode == 0 and proc.stdout[:2] == GZIP_MAGIC:
-                return proc.stdout, "zopfli --gzip --i5"
+                return proc.stdout, "zopfli --gzip --i10"
         pigz_bin = shutil.which("pigz")
         if pigz_bin:
             proc = subprocess.run([pigz_bin, "-11", "-n", "-c"], input=raw_bytes, capture_output=True, check=True)
@@ -595,7 +595,8 @@ def slim_ramdisk_cpio(
         if (
             name in ("system/bin/bash", "sbin/bash", "system/bin/nano", "system/etc/init/nano.rc", "system/etc/nano")
             or name.startswith("system/etc/nano/")
-            or (name.startswith("twres/languages/") and name.endswith(".xml") and not name.endswith("/en.xml"))
+            or (name.startswith("twres/languages/") and name.endswith(".xml") and not name.endswith("/en.xml") and not name.endswith("/zh_TW.xml"))
+            or name in ("twres/fonts/RobotoCondensed-Regular.ttf", "twres/fonts/DroidSansMono.ttf")
         ):
             removed_legacy.append(name)
             continue

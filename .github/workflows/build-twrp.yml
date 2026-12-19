@@ -31,71 +31,26 @@ jobs:
       - name: Free Runner Disk Space
         run: |
           set -euo pipefail
-          echo "=== Disk usage before cleanup ==="
-          df -h
           sudo rm -rf \
-            /usr/share/dotnet \
-            /opt/ghc \
-            /usr/local/lib/android \
-            /usr/local/share/boost \
-            /usr/local/graalvm \
-            /usr/local/.ghcup \
-            /opt/hostedtoolcache/CodeQL \
-            /usr/local/share/powershell \
-            /usr/share/swift
+            /usr/share/dotnet /opt/ghc /usr/local/lib/android \
+            /usr/local/share/boost /usr/local/graalvm /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /usr/share/swift
           sudo docker image prune -af || true
           sudo apt-get clean
-          echo "=== Disk usage after cleanup ==="
-          df -h
           AVAIL_GB=$(df -BG --output=avail / | tail -n 1 | tr -dc '0-9')
           echo "Available disk space on /: ${AVAIL_GB} GB"
-          if [ "${AVAIL_GB}" -lt 40 ]; then
-            echo "ERROR: Available disk space (${AVAIL_GB} GB) is less than 40 GB." >&2
-            exit 1
-          fi
+          [ "${AVAIL_GB}" -ge 40 ]
 
       - name: Install Build Dependencies and Repo Tool
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc \
-            bison \
-            build-essential \
-            ccache \
-            cpio \
-            curl \
-            flex \
-            g++-multilib \
-            gcc-multilib \
-            git \
-            gnupg \
-            gperf \
-            gzip \
-            imagemagick \
-            lib32ncurses5-dev \
-            lib32readline-dev \
-            lib32z1-dev \
-            libelf-dev \
-            liblz4-tool \
-            libncurses5 \
-            libncurses5-dev \
-            libsdl1.2-dev \
-            libssl-dev \
-            libxml2 \
-            libxml2-utils \
-            lzop \
-            openssl \
-            pngcrush \
-            python-is-python3 \
-            rsync \
-            schedtool \
-            squashfs-tools \
-            xsltproc \
-            zip \
-            zlib1g-dev \
-            zopfli
-          command -v zopfli
+            bc bison build-essential ccache cpio curl flex g++-multilib gcc-multilib \
+            git gnupg gperf gzip imagemagick lib32ncurses5-dev lib32readline-dev \
+            lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev \
+            libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop openssl pngcrush \
+            python-is-python3 rsync schedtool squashfs-tools xsltproc zip zlib1g-dev zopfli
           sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
           sudo chmod a+rx /usr/local/bin/repo
           git config --global user.name "github-actions"
@@ -110,36 +65,32 @@ jobs:
           repo init --depth=1 -u "${MANIFEST_URL}" -b "${MANIFEST_BRANCH}"
           repo sync -c --no-clone-bundle --no-tags --optimized-fetch --prune --force-sync -j"$(nproc --all)"
 
-      - name: Apply TWRP 12.1 FBE Decryption Patches
+      - name: Apply TWRP 12.1 Source Patches
         run: |
           set -euo pipefail
-          VOLD_PATCH="${GITHUB_WORKSPACE}/patches/0001-system-vold-fscrypt-keyring.patch"
-          REC_PATCH="${GITHUB_WORKSPACE}/patches/0002-bootable-recovery-reset-is-fbe.patch"
-
-          git -C "${TWRP_WORK_DIR}/system/vold" apply --check "${VOLD_PATCH}"
-          git -C "${TWRP_WORK_DIR}/system/vold" apply "${VOLD_PATCH}"
-          git -C "${TWRP_WORK_DIR}/system/vold" diff --stat
-
-          git -C "${TWRP_WORK_DIR}/bootable/recovery" apply --check "${REC_PATCH}"
-          git -C "${TWRP_WORK_DIR}/bootable/recovery" apply "${REC_PATCH}"
-          git -C "${TWRP_WORK_DIR}/bootable/recovery" diff --stat
+          for p in "${GITHUB_WORKSPACE}"/patches/*-system-vold-*.patch; do
+            [ -f "$p" ] || continue
+            echo "Applying $p -> system/vold"
+            git -C "${TWRP_WORK_DIR}/system/vold" apply --check "$p"
+            git -C "${TWRP_WORK_DIR}/system/vold" apply "$p"
+          done
+          for p in "${GITHUB_WORKSPACE}"/patches/*-bootable-recovery-*.patch; do
+            [ -f "$p" ] || continue
+            echo "Applying $p -> bootable/recovery"
+            git -C "${TWRP_WORK_DIR}/bootable/recovery" apply --check "$p"
+            git -C "${TWRP_WORK_DIR}/bootable/recovery" apply "$p"
+          done
 
       - name: Mount Device Tree and Prepare Ephemeral AVB Signing Key
         run: |
           set -euo pipefail
           TARGET_DT="${TWRP_WORK_DIR}/device/${DEVICE_VENDOR}/${DEVICE_CODENAME}"
-          rm -rf "${TARGET_DT}"
-          mkdir -p "${TARGET_DT}"
+          rm -rf "${TARGET_DT}" && mkdir -p "${TARGET_DT}"
           rsync -a --exclude='.git' --exclude='.github' --exclude='scripts' --exclude='patches' "${GITHUB_WORKSPACE}/" "${TARGET_DT}/"
-          ls -la "${TARGET_DT}"
-
           AVB_KEY="${TWRP_WORK_DIR}/external/avb/test/data/testkey_rsa2048.pem"
           if [ ! -f "${AVB_KEY}" ]; then
-            echo "AOSP testkey_rsa2048.pem not found in manifest; generating ephemeral RSA-2048 key in build workspace..."
             mkdir -p "$(dirname "${AVB_KEY}")"
             openssl genrsa -out "${AVB_KEY}" 2048
-          else
-            echo "Verified AVB RSA-2048 test key path exists in manifest workspace."
           fi
 
       - name: Build TWRP Recovery Image
@@ -162,27 +113,15 @@ jobs:
           IMG_PATH="${TWRP_WORK_DIR}/out/target/product/${DEVICE_CODENAME}/recovery.img"
           OUT_DIR="${GITHUB_WORKSPACE}/build_output"
           mkdir -p "${OUT_DIR}"
-
-          if [ ! -f "${IMG_PATH}" ]; then
-            echo "ERROR: recovery.img not found at ${IMG_PATH}" >&2
-            exit 1
-          fi
-
           python3 "${GITHUB_WORKSPACE}/scripts/finalize_recovery.py" \
             --input "${IMG_PATH}" \
             --output "${OUT_DIR}/recovery.img" \
             --twrp-work-dir "${TWRP_WORK_DIR}" \
             --require-avbtool
-
           FINAL_SIZE=$(stat -c%s "${OUT_DIR}/recovery.img")
-          if [ "${FINAL_SIZE}" -ne "${EXACT_RECOVERY_BYTES}" ]; then
-            echo "ERROR: Final recovery.img size (${FINAL_SIZE} B) != exact 64 MiB (${EXACT_RECOVERY_BYTES} B)." >&2
-            exit 1
-          fi
-
+          [ "${FINAL_SIZE}" -eq "${EXACT_RECOVERY_BYTES}" ]
           cd "${OUT_DIR}"
           sha256sum recovery.img > SHA256SUMS.txt
-          cat SHA256SUMS.txt
           echo "img_size=${FINAL_SIZE}" >> "${GITHUB_OUTPUT}"
 
       - name: Upload Recovery Artifact
@@ -194,7 +133,7 @@ jobs:
             build_output/SHA256SUMS.txt
           retention-days: 30
 
-      - name: Publish GitHub Release on Tag
+      - name: Publish GitHub Release on Tag (Skip if Manual Release Already Exists)
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -202,37 +141,12 @@ jobs:
           IMG_SIZE: ${{ steps.verify.outputs.img_size }}
         run: |
           set -euo pipefail
-          NOTES_FILE="${GITHUB_WORKSPACE}/build_output/release_notes.txt"
-          {
-            echo "TWRP 12.1 Recovery Build for TCL NXTPAPER 11 (MT8788 / Eternals11)"
-            echo ""
-            echo "Tag: ${TAG_NAME}"
-            echo "Manifest: minimal-manifest-twrp (${MANIFEST_BRANCH})"
-            echo "Lunch target: ${LUNCH_TARGET}"
-            echo "Decryption: Dynamic RO /vendor + /odm Trustonic TEE / Keymaster 4.1 / Gatekeeper 1.0 (Metadata + FBE v2)"
-            echo "Recovery image size: ${IMG_SIZE} bytes (exact 64 MiB with AVB0 + AVBf footer)"
-            echo "Ramdisk format: GZIP (1f8b, zopfli), strictly < 16 MiB below 0x56000000 LK"
-            echo "USB UDC: MediaTek mtu3 (usb0)"
-            echo ""
-            echo "Flashing note:"
-            echo "  fastboot flash recovery recovery.img"
-            echo "  fastboot reboot"
-            echo "  Then enter recovery via hardware key combo (Power + Volume Up); avoid direct fastboot reboot recovery."
-            echo ""
-            echo "SHA-256:"
-            cat "${GITHUB_WORKSPACE}/build_output/SHA256SUMS.txt"
-          } > "${NOTES_FILE}"
-
           if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
-            gh release upload "${TAG_NAME}" \
-              "${GITHUB_WORKSPACE}/build_output/recovery.img" \
-              "${GITHUB_WORKSPACE}/build_output/SHA256SUMS.txt" \
-              --clobber
-            gh release edit "${TAG_NAME}" --notes-file "${NOTES_FILE}"
-          else
-            gh release create "${TAG_NAME}" \
-              "${GITHUB_WORKSPACE}/build_output/recovery.img" \
-              "${GITHUB_WORKSPACE}/build_output/SHA256SUMS.txt" \
-              --title "TWRP 12.1 Eternals11 ${TAG_NAME}" \
-              --notes-file "${NOTES_FILE}"
+            echo "Release ${TAG_NAME} already exists; skipping CI upload to preserve verified build."
+            exit 0
           fi
+          gh release create "${TAG_NAME}" \
+            "${GITHUB_WORKSPACE}/build_output/recovery.img" \
+            "${GITHUB_WORKSPACE}/build_output/SHA256SUMS.txt" \
+            --title "TWRP 12.1 Eternals11 ${TAG_NAME}" \
+            --notes "Automated CI build for ${TAG_NAME} (${IMG_SIZE} bytes, exact 64 MiB AVB-signed, zopfli GZIP < 16 MiB)."

@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+
+<language>
+	<display>繁體中文</display>
+	<resources>
+		<resource name="fixed" type="fontoverride" filename="zh_TW_subset.ttf" scale="100" />
+		<resource name="font_l" type="fontoverride" filename="zh_TW_subset.ttf" scale="100" />
+		<resource name="font_m" type="fontoverride" filename="zh_TW_subset.ttf" scale="100" />
+		<resource name="font_s" type="fontoverride" filename="zh_TW_subset.ttf" scale="100" />
+	</resources>
+</language>
