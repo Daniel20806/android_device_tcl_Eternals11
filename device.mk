@@ -13,9 +13,12 @@ PRODUCT_SHIPPING_API_LEVEL := 31
 PRODUCT_USE_DYNAMIC_PARTITIONS := true
 PRODUCT_BUILD_SUPER_PARTITION := false
 
-# Recovery init scripts (MediaTek mtu3 usb0 ConfigFS & preloader symlinks)
+# Recovery init scripts (MediaTek mtu3 usb0 ConfigFS, preloader symlinks, v2 dynamic /vendor decrypt)
 # Paired with TW_EXCLUDE_DEFAULT_USB_INIT := true in BoardConfig.mk
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/recovery/root/init.recovery.mt6771.rc:$(TARGET_COPY_OUT_RECOVERY)/root/init.recovery.mt6771.rc \
     $(LOCAL_PATH)/recovery/root/init.recovery.mt8788.rc:$(TARGET_COPY_OUT_RECOVERY)/root/init.recovery.mt8788.rc \
-    $(LOCAL_PATH)/recovery/root/init.recovery.usb.rc:$(TARGET_COPY_OUT_RECOVERY)/root/init.recovery.usb.rc
+    $(LOCAL_PATH)/recovery/root/init.recovery.usb.rc:$(TARGET_COPY_OUT_RECOVERY)/root/init.recovery.usb.rc \
+    $(LOCAL_PATH)/recovery/root/init.recovery.decrypt.rc:$(TARGET_COPY_OUT_RECOVERY)/root/init.recovery.decrypt.rc \
+    $(LOCAL_PATH)/recovery/root/system/bin/prep_vendor_decrypt.sh:$(TARGET_COPY_OUT_RECOVERY)/root/system/bin/prep_vendor_decrypt.sh \
+    $(LOCAL_PATH)/recovery/root/system/etc/vintf/manifest.xml:$(TARGET_COPY_OUT_RECOVERY)/root/system/etc/vintf/manifest.xml
